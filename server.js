@@ -29,9 +29,10 @@ async function airtableFetch(path, options = {}) {
 // --- GET: todas las películas + sus ventas, ya cruzadas ---
 app.get('/api/peliculas', async (req, res) => {
   try {
-    const [peliculasData, ventasData] = await Promise.all([
+    const [peliculasData, ventasData, costesData] = await Promise.all([
       airtableFetch('Peliculas?pageSize=100'),
-      airtableFetch('Ventas?pageSize=100')
+      airtableFetch('Ventas?pageSize=100'),
+      airtableFetch('Costes?pageSize=100')
     ]);
 
     const ventasPorPelicula = {};
@@ -51,6 +52,19 @@ app.get('/api/peliculas', async (req, res) => {
       });
     });
 
+    const costesPorPelicula = {};
+    costesData.records.forEach(c => {
+      const peliculaIds = c.fields.Pelicula || [];
+      peliculaIds.forEach(pid => {
+        if (!costesPorPelicula[pid]) costesPorPelicula[pid] = [];
+        costesPorPelicula[pid].push({
+          id: c.id,
+          concepto: c.fields.Concepto || '',
+          importe: c.fields.Importe || 0
+        });
+      });
+    });
+
     const peliculas = peliculasData.records.map(p => ({
       id: p.id,
       titulo: p.fields.Titulo || '',
@@ -60,8 +74,9 @@ app.get('/api/peliculas', async (req, res) => {
       free: !!p.fields.Free,
       pay: !!p.fields.Pay,
       vod: !!p.fields.VOD,
-      derechos: p.fields.Derechos || '',
-      ventas: ventasPorPelicula[p.id] || []
+      derechos: p.fields.Derechos || [],
+      ventas: ventasPorPelicula[p.id] || [],
+      costes: costesPorPelicula[p.id] || []
     }));
 
     res.json(peliculas);
@@ -85,7 +100,7 @@ app.post('/api/peliculas', async (req, res) => {
           Free: !!free,
           Pay: !!pay,
           VOD: !!vod,
-          Derechos: derechos
+          Derechos: derechos || []
         }
       })
     });
@@ -108,7 +123,6 @@ app.patch('/api/peliculas/:id', async (req, res) => {
     if (pay !== undefined) fields.Pay = !!pay;
     if (vod !== undefined) fields.VOD = !!vod;
     if (derechos !== undefined) fields.Derechos = derechos;
-
     const data = await airtableFetch(`Peliculas/${req.params.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ fields })
@@ -169,6 +183,53 @@ app.patch('/api/ventas/:id', async (req, res) => {
       method: 'PATCH',
       body: JSON.stringify({ fields })
     });
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// --- POST: añadir coste a una película ---
+app.post('/api/costes', async (req, res) => {
+  try {
+    const { peliculaId, concepto, importe } = req.body;
+    const data = await airtableFetch('Costes', {
+      method: 'POST',
+      body: JSON.stringify({
+        fields: {
+          Pelicula: [peliculaId],
+          Concepto: concepto,
+          Importe: importe
+        }
+      })
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// --- PATCH: editar coste existente ---
+app.patch('/api/costes/:id', async (req, res) => {
+  try {
+    const { concepto, importe } = req.body;
+    const fields = {};
+    if (concepto !== undefined) fields.Concepto = concepto;
+    if (importe !== undefined) fields.Importe = importe;
+    const data = await airtableFetch(`Costes/${req.params.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ fields })
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// --- DELETE: borrar coste ---
+app.delete('/api/costes/:id', async (req, res) => {
+  try {
+    const data = await airtableFetch(`Costes/${req.params.id}`, { method: 'DELETE' });
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
